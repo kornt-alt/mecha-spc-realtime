@@ -1,6 +1,7 @@
 // components/layout/SiteHeader.js — header 2 ชั้นตามธีมมาตรฐาน (skill korn-ui-theme · ต้นแบบ ENG_MECHA2)
 //
-// ชั้นบน: โหมดสว่าง/มืด · ผู้ใช้ + บทบาท · ออกจากระบบ (login มีเฉพาะหน้า Master / Set up — ไม่มีปุ่ม login กลาง)
+// ชั้นบน: โหมดสว่าง/มืด · ผู้ใช้ + บทบาท · ออกจากระบบ · ยังไม่ login = ปุ่ม "เข้าสู่ระบบ" เปิดกล่อง LoginForm (Korn สั่ง 2026-12-10
+//   — modal งานรอทำเด้งเฉพาะคนที่ login จึงต้องเข้าได้จากทุกหน้า ไม่ใช่แค่ Master / Set up) · login แล้วอยู่หน้าเดิม
 // ชั้นหลัก: โลโก้ + เมนูกลุ่ม "ตรวจ" / "วิเคราะห์" / "ตั้งค่า Master"
 // เลื่อนลง → mc-header--compact (แถบบนพับ) · ต้องอยู่ใน <Router>
 //
@@ -8,7 +9,7 @@
 // ⚠️ เมนูซ่อนตามสิทธิ์ที่ ADMIN ตั้ง (useMenuAccess) เฉพาะคนที่ login แล้ว — ยังไม่ login ต้องเห็นทุกเมนู เพราะกล่อง login อยู่ที่หน้านั้น
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
-import { Navbar, Nav, Container, NavDropdown } from 'react-bootstrap';
+import { Navbar, Nav, Container, NavDropdown, Modal } from 'react-bootstrap';
 
 import BrandLogo from './BrandLogo';
 import ThemeToggle from './ThemeToggle';
@@ -19,6 +20,7 @@ import { readStation } from '../../utils/station';
 import { modelHref } from '../../utils/useModelParam';
 import useMenuAccess, { MENU, MASTER_KEYS } from '../../utils/useMenuAccess';
 import TaskModal from '../TaskModal';
+import { LoginForm } from '../RequireLogin';
 
 // ⚠️ เกณฑ์ย่อ/คลายต่างกัน (hysteresis) — แถบบนพับแล้วหน้าเตี้ยลง ถ้าใช้เกณฑ์เดียว scroll ที่ขยับตามจะสลับไปมาจนกระพริบ
 const COMPACT_AT = 80;
@@ -64,6 +66,8 @@ const SiteHeader = () => {
   const [taskOpen, setTaskOpen] = useState(false);
   const openTasks = useCallback(() => setTaskOpen(true), []);
   const closeTasks = useCallback(() => setTaskOpen(false), []);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const closeLogin = useCallback(() => setLoginOpen(false), []);
   const isWorker = hasRole(session, 'PD', 'QC');
   const modelId = params.get('model') || readStation().modelId;
   const user = session?.user;
@@ -99,8 +103,20 @@ const SiteHeader = () => {
               <button type="button" onClick={logout}><Icon name="logout" size={14} /> ออกจากระบบ</button>
             </>
           )}
+          {!user && (
+            <button type="button" onClick={() => setLoginOpen(true)}><Icon name="login" size={14} /> เข้าสู่ระบบ</button>
+          )}
         </Container>
       </div>
+      {/* animation={false} ตามกฎ AppDialog · session เกิดแล้ว (!user เป็นเท็จ) กล่องปิดเอง */}
+      <Modal show={loginOpen && !user} onHide={closeLogin} animation={false} centered size="sm">
+        <Modal.Header closeButton>
+          <Modal.Title as="h2" className="fs-5">เข้าสู่ระบบ</Modal.Title>
+        </Modal.Header>
+        <Modal.Body>
+          <LoginForm idPrefix="login-header" onDone={closeLogin} />
+        </Modal.Body>
+      </Modal>
 
       <div className="mc-mainbar">
         <Navbar expand="lg">
