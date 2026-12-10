@@ -34,11 +34,16 @@ const roleLabel = (r) => String(r ?? '').split(',').filter(Boolean).join(' + ') 
 
 const fmtTime = (v) => fmtDateTime(v);
 
+// ชื่อของบัญชี = ชื่อผู้ตรวจเมื่อผูก (server ใช้ COALESCE เดียวกันใน findUser / login)
+// display_name เป็น fallback ของบัญชีที่ไม่ผูกเท่านั้น
+const isLinked = (u) => Boolean(u.inspector_id && u.inspector_name);
+const nameOf = (u) => (isLinked(u) ? `${u.inspector_code ?? ''} ${u.inspector_name}`.trim() : (u.display_name ?? ''));
+const needsInspector = (u) => /\b(PD|QC)\b/.test(String(u.role ?? ''));
+
 const USER_COLS = {
   username: { get: (u) => u.username },
-  display: { get: (u) => u.display_name ?? '' },
+  name: { get: nameOf },
   role: { get: (u) => roleLabel(u.role) },
-  insp: { get: (u) => u.inspector_name ?? '' },
   active: { get: (u) => (Number(u.is_active) ? 'ใช้งาน' : 'ปิดใช้งาน') },
   passkey: { get: (u) => (Number(u.has_passkey) ? 'ตั้งแล้ว' : '—') },
   login: { get: (u) => (u.last_login_at ? new Date(u.last_login_at).getTime() : null), text: (u) => fmtTime(u.last_login_at).slice(0, 10) },
@@ -87,7 +92,8 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
       await apiCall('/users', {
         method: 'POST',
         body: {
-          username: form.username.trim(), display_name: form.display_name, password: form.password,
+          username: form.username.trim(), display_name: form.inspector_id ? null : form.display_name,
+          password: form.password,
           role: form.role, inspector_id: form.inspector_id || null,
         },
       });
@@ -166,7 +172,8 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
   // PD/QC ต้องผูกผู้ตรวจ — ใบตรวจอ้าง inspectors เหมือนเดิม ไม่ผูก = ส่งผลตรวจไม่ได้ (server ตอบ 400)
   const editRole = (u) => showForm({
     title: `สิทธิ์ / ผู้ตรวจ ของ ${u.username}`,
-    body: 'PD / QC (และ ADMIN ที่จะตรวจเอง) ต้องผูกกับรายชื่อผู้ตรวจ — ชื่อนี้จะไปอยู่บนใบตรวจ Set up / Last Piece',
+    body: 'PD / QC (และ ADMIN ที่จะตรวจเอง) ต้องผูกกับรายชื่อผู้ตรวจ — ชื่อนี้จะไปอยู่บนใบตรวจ Set up / Last Piece'
+      + ' และใช้เป็นชื่อของบัญชีแทนชื่อที่แสดง',
     confirmLabel: 'บันทึก',
     fields: [
       { name: 'role', label: 'สิทธิ์', options: ROLE_OPTIONS, required: true, defaultValue: u.role ?? 'ADMIN' },
@@ -268,10 +275,6 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
               <Form.Label className="small mb-1">ชื่อผู้ใช้</Form.Label>
               <Form.Control placeholder="เช่น LBLE355" {...field('username')} />
             </Form.Group>
-            <Form.Group as={Col} md={3} controlId="user-display-name">
-              <Form.Label className="small mb-1">ชื่อที่แสดง</Form.Label>
-              <Form.Control {...field('display_name')} />
-            </Form.Group>
             <Form.Group as={Col} md={2} controlId="user-password">
               <Form.Label className="small mb-1">รหัสผ่าน</Form.Label>
               <Form.Control type="password" autoComplete="new-password" {...field('password')} />
@@ -293,6 +296,13 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
                 {inspectorOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </Form.Select>
             </Form.Group>
+            {/* ผูกผู้ตรวจแล้วใช้ชื่อผู้ตรวจ — ไม่ต้องกรอกชื่อซ้ำ */}
+            <Form.Group as={Col} md={3} controlId="user-display-name">
+              <Form.Label className="small mb-1">ชื่อที่แสดง</Form.Label>
+              {form.inspector_id
+                ? <Form.Control plaintext readOnly className="small text-muted" value="ใช้ชื่อจากผู้ตรวจ" />
+                : <Form.Control placeholder="กรณีไม่ผูกผู้ตรวจ" {...field('display_name')} />}
+            </Form.Group>
             <Col md="auto">
               <Button type="submit">เพิ่มผู้ใช้</Button>
             </Col>
@@ -304,8 +314,8 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
         <Table striped bordered hover size="sm" className="mb-0 text-nowrap">
           <thead>
             <tr>
-              {dt.th('username', 'ชื่อผู้ใช้', { className: 'mc-sticky-start' })}{dt.th('display', 'ชื่อที่แสดง')}
-              {dt.th('role', 'สิทธิ์')}{dt.th('insp', 'ผู้ตรวจ')}{dt.th('active', 'สถานะ')}{dt.th('passkey', 'Passkey')}
+              {dt.th('username', 'ชื่อผู้ใช้', { className: 'mc-sticky-start' })}{dt.th('name', 'ชื่อ')}
+              {dt.th('role', 'สิทธิ์')}{dt.th('active', 'สถานะ')}{dt.th('passkey', 'Passkey')}
               {dt.th('login', 'login ล่าสุด')}
               <th className="mc-sticky-end" style={{ width: 380 }}>จัดการ</th>
             </tr>
@@ -317,14 +327,23 @@ const UsersTab = ({ say, fail, showForm, showConfirm, onAlert }) => {
               return (
                 <tr key={u.id} className={active ? '' : 'text-muted'}>
                   <td className="mc-sticky-start">{u.username}{isMe && <Badge bg="light" text="dark" className="ms-1">คุณ</Badge>}</td>
-                  <td>{u.display_name ?? '—'}</td>
+                  <td>
+                    {nameOf(u) || '—'}
+                    {!isLinked(u) && (
+                      <span className="small text-muted ms-1">
+                        {needsInspector(u) ? '(ยังไม่ผูกผู้ตรวจ — ส่งผลตรวจไม่ได้)' : '(ไม่ผูกผู้ตรวจ)'}
+                      </span>
+                    )}
+                  </td>
                   <td>{roleLabel(u.role)}</td>
-                  <td>{u.inspector_name ? `${u.inspector_code ?? ''} ${u.inspector_name}` : '—'}</td>
                   <td>{active ? 'ใช้งาน' : 'ปิดใช้งาน'}</td>
                   <td>{Number(u.has_passkey) ? 'ตั้งแล้ว' : '—'}</td>
                   <td className="num">{fmtTime(u.last_login_at)}</td>
                   <td className="mc-sticky-end">
-                    <Button size="sm" variant="outline-primary" className="me-1" onClick={() => rename(u)}>แก้ชื่อ</Button>
+                    {/* ผูกผู้ตรวจแล้ว ชื่อแก้ที่แท็บผู้ตรวจ (เปลี่ยนชื่อบนใบตรวจไปด้วย) */}
+                    {!isLinked(u) && (
+                      <Button size="sm" variant="outline-primary" className="me-1" onClick={() => rename(u)}>แก้ชื่อ</Button>
+                    )}
                     <Button size="sm" variant="outline-primary" className="me-1" onClick={() => editRole(u)}>สิทธิ์ / ผู้ตรวจ</Button>
                     <Button size="sm" variant="outline-primary" className="me-1" onClick={() => resetPassword(u)}>
                       ตั้งรหัสผ่านใหม่

@@ -46,7 +46,9 @@ const rolesOf = (v) => String(v ?? '').split(',').map((r) => r.trim()).filter(Bo
 
 const findUser = async (id) => {
   const [rows] = await query(
-    'SELECT id, username, display_name, is_active, role, inspector_id FROM users WHERE id = ?',
+    // ชื่อของบัญชี = ชื่อผู้ตรวจเมื่อผูก (display_name เป็น fallback ของบัญชีที่ไม่ผูก)
+    `SELECT u.id, u.username, COALESCE(ins.name, u.display_name) AS display_name, u.is_active, u.role, u.inspector_id
+       FROM users u LEFT JOIN inspectors ins ON ins.id = u.inspector_id WHERE u.id = ?`,
     [Number(id)]
   );
   return rows[0] ?? null;

@@ -64,7 +64,8 @@ router.post('/login', pickLimiter, wrap(async (req, res) => {
     const passkey = String(req.body.passkey ?? '');
     if (!passkey) throw new AppError('กรอก passkey', 400);
     [[user]] = await query(
-      'SELECT id, username, display_name, is_active, role, inspector_id FROM users WHERE passkey_hash = ?',
+      `SELECT u.id, u.username, COALESCE(ins.name, u.display_name) AS display_name, u.is_active, u.role, u.inspector_id
+         FROM users u LEFT JOIN inspectors ins ON ins.id = u.inspector_id WHERE u.passkey_hash = ?`,
       [await hashPasskey(passkey)]
     );
     if (!user) throw new AppError('passkey ไม่ถูกต้อง', 401);
@@ -75,12 +76,14 @@ router.post('/login', pickLimiter, wrap(async (req, res) => {
 
     // pending มาจาก db:apply 2026-11-19 — ยังไม่รันต้องยัง login ได้ (หน้า Master/Set up ห้ามล็อกตัวเอง)
     [[user]] = await query(
-      'SELECT id, username, display_name, password_hash, is_active, pending, role, inspector_id FROM users WHERE username = ?',
+      `SELECT u.id, u.username, COALESCE(ins.name, u.display_name) AS display_name, u.password_hash, u.is_active, u.pending, u.role, u.inspector_id
+         FROM users u LEFT JOIN inspectors ins ON ins.id = u.inspector_id WHERE u.username = ?`,
       [username]
     ).catch((e) => {
       if (e.code !== 'ER_BAD_FIELD_ERROR') throw e;
       return query(
-        'SELECT id, username, display_name, password_hash, is_active, 0 AS pending, role, inspector_id FROM users WHERE username = ?',
+        `SELECT u.id, u.username, COALESCE(ins.name, u.display_name) AS display_name, u.password_hash, u.is_active, 0 AS pending, u.role, u.inspector_id
+           FROM users u LEFT JOIN inspectors ins ON ins.id = u.inspector_id WHERE u.username = ?`,
         [username]
       );
     });

@@ -158,7 +158,7 @@ const SELECT_JOBS = `
   SELECT j.*, cat.code AS category_code, cat.name AS category_name, cat.flow AS category_flow,
          m.item_no, m.item_name, m.drawing_no, m.drawing_rev,
          mc.code AS machine_code, mc.name AS machine_name,
-         ou.display_name AS opened_by_name, ou.username AS opened_by_username,
+         COALESCE(oi.name, ou.display_name) AS opened_by_name, ou.username AS opened_by_username,
          (SELECT MAX(e.at) FROM check_job_events e WHERE e.job_id = j.id) AS last_event_at,
          (SELECT e.action FROM check_job_events e WHERE e.job_id = j.id ORDER BY e.id DESC LIMIT 1) AS last_action,
          (SELECT e.user_name FROM check_job_events e WHERE e.job_id = j.id ORDER BY e.id DESC LIMIT 1) AS last_user_name,
@@ -173,6 +173,7 @@ const SELECT_JOBS = `
     JOIN models m             ON m.id  = j.model_id
     JOIN machines mc          ON mc.id = j.machine_id
     LEFT JOIN users ou        ON ou.id = j.opened_by
+    LEFT JOIN inspectors oi   ON oi.id = ou.inspector_id
 `;
 
 // คิว — ?status=waiting_qc,qc_checking&category=2&days=7 (days = งานที่ปิดแล้วย้อนหลังกี่วัน)
