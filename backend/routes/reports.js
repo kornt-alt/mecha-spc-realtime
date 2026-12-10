@@ -6,13 +6,8 @@
 
 const express = require('express');
 const { query } = require('../db/pool');
-const {
-  fetchModelRows, fetchModelCheckpoints, fetchModelBaselines, fetchModelTargets,
-} = require('../db/queries');
-const { targetFor } = require('../services/capabilityTarget');
-const { buildInspectionFilter } = require('../db/queries');
-const { analyze } = require('../services/spcStats');
-const { baselineOf, pickBaseline, scopeOf } = require('../services/baseline');
+const { buildInspectionFilter, fetchModelCheckpoints, fetchModelTargets } = require('../db/queries');
+const { analyzeModel } = require('../services/modelAnalysis');
 const { AppError, wrap } = require('../middleware/errorHandler');
 const { requireMenu } = require('../middleware/requireLogin');
 const { filterFrom } = require('./charts');
@@ -53,10 +48,6 @@ router.get('/model/:modelId', wrap(async (req, res) => {
   const filter = filterFrom(req.query);
   // ?lite=1 = Dashboard — ใช้แค่ charts ไม่ต้องการรายการใบตรวจ 500 ใบ (+ subquery นับ NG/แก้ไขทีละใบ)
   const lite = req.query.lite === '1';
-  // ⚠️ baseline แยกรายเครื่อง — ขอบเขตต้องตรงกับตัวกรองที่ใช้ดึงค่าวัดข้างบนเสมอ
-  //    ไม่ตรงเมื่อไหร่คือเอาลิมิตของเครื่องหนึ่งไปวาดทับจุดของอีกเครื่อง
-  const scope = scopeOf(filter);
-  const isRoutine = !filter.category_id || Number(filter.category_id) === 1;
 
   // สรุปหัวรายงาน — นับจากตาราง inspections ตรง ๆ (1 แถว = 1 ใบตรวจ)
   const { where, params } = buildInspectionFilter(filter);
@@ -94,52 +85,16 @@ router.get('/model/:modelId', wrap(async (req, res) => {
     [Number(modelId), ...listParams]
   );
 
-  // ทุก query ข้างบนไม่ขึ้นต่อกัน ยิงพร้อมกัน (pool มีหลาย connection)
-  const [checkpoints, rowsByCheckpoint, baselinesByCheckpoint, targets, [[summary]], [inspections]] = await Promise.all([
-    fetchModelCheckpoints(modelId, { activeOnly: req.query.all !== '1', category: filter.category_id }),
-    fetchModelRows(modelId, filter),
-    fetchModelBaselines(modelId),
-    fetchModelTargets(modelId),
+  // ทุก query ไม่ขึ้นต่อกัน ยิงพร้อมกัน (pool มีหลาย connection)
+  // กราฟทุกจุด = analyzeModel (services/modelAnalysis.js) ตัวเดียวกับแถบ KPI
+  const [{ targets, charts }, [[summary]], [inspections]] = await Promise.all([
+    analyzeModel(modelId, filter, { activeOnly: req.query.all !== '1' }),
     summaryQ,
     listQ,
   ]);
 
   const total = Number(summary.total_inspections) || 0;
   const ng = Number(summary.ng_inspections) || 0;
-
-  const charts = checkpoints.map((checkpoint) => {
-    const rows = rowsByCheckpoint.get(checkpoint.id) ?? [];
-
-    if (checkpoint.char_type === 'attribute') {
-      const ngCount = rows.filter((r) => r.judgment === 'NG').length;
-      return {
-        checkpoint,
-        mode: 'attribute',
-        total: rows.length,
-        ngCount,
-        ngRate: rows.length ? ngCount / rows.length : null,
-        points: [], limits: null, capability: null, violations: [],
-        capabilityTarget: null,
-      };
-    }
-
-    const baselineRows = baselinesByCheckpoint.get(checkpoint.id) ?? [];
-    // หมวดอื่นที่ไม่ใช่ตรวจตามรอบ = provisional เสมอ (เหตุผลเดียวกับ routes/charts.js)
-    const baseline = isRoutine ? baselineOf(pickBaseline(baselineRows, scope)) : null;
-
-    const result = analyze(rows, { usl: checkpoint.usl, lsl: checkpoint.lsl, baseline, ruleSet: targets.ruleSet });
-    const ngCount = rows.filter((r) => r.judgment === 'NG').length;
-
-    return {
-      checkpoint,
-      baseline,
-      baselines: baselineRows.map(baselineOf),
-      ngCount,
-      ngRate: rows.length ? ngCount / rows.length : null,
-      capabilityTarget: targetFor(checkpoint, targets),
-      ...result,
-    };
-  });
 
   res.json({
     model,

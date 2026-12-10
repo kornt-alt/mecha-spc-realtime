@@ -20,6 +20,7 @@ import { readStation } from '../utils/station';
 import { modelHref } from '../utils/useModelParam';
 import Icon from './layout/Icon';
 import useMenuAccess, { MENU } from '../utils/useMenuAccess';
+import KpiStrip from './KpiStrip';
 
 // ใครตรวจของหมวด (check_categories.flow · ตั้งที่ Master › หมวดการตรวจ)
 const FLOW_TEXT = {
@@ -64,13 +65,19 @@ const CategoryHome = () => {
   const session = useSession();
   const [cats, setCats] = useState(null);
   const [counts, setCounts] = useState(null);
+  const [divisions, setDivisions] = useState([]);
   const access = useMenuAccess();
   const isQC = hasRole(session, 'QC');
   const isPD = hasRole(session, 'PD');
+  // แถบ KPI เฉพาะ ADMIN (hasRole ให้ ADMIN ผ่านทุก role แต่ทางกลับไม่จริง — PD/QC ไม่เห็น)
+  const isAdmin = hasRole(session, 'ADMIN');
 
   useEffect(() => {
     apiCall('/master/lookups')
-      .then((lk) => setCats((lk?.categories ?? []).filter((c) => Number(c.is_active ?? 1))))
+      .then((lk) => {
+        setCats((lk?.categories ?? []).filter((c) => Number(c.is_active ?? 1)));
+        setDivisions((lk?.divisions ?? []).filter((d) => Number(d.is_active ?? 1)));
+      })
       .catch(() => setCats(FALLBACK));
   }, []);
 
@@ -102,6 +109,8 @@ const CategoryHome = () => {
       <div className="page-head">
         <h1>เลือกหมวดที่จะตรวจ</h1>
       </div>
+
+      {isAdmin && <KpiStrip divisions={divisions} />}
 
       {cats === null ? (
         <div className="text-muted">กำลังโหลด…</div>

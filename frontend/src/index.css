@@ -1927,3 +1927,32 @@ tr.cp-row--drop-after > td { box-shadow: inset 0 -2px 0 var(--blue); }
 /* บรรทัดรองในหัวตารางพื้นเข้ม (ชื่อผู้ตรวจ · เวลา ใต้ "รอบ N · QC Confirm" ของ /setup)
    — text-muted เป็นเทาบนพื้นน้ำเงินแล้วอ่านไม่ออก · ใช้สีตัวหนังสือของหัวตาราง ลดความเข้มนิดเดียว */
 th .th-sub { color: inherit; opacity: 0.85; font-size: 0.85em; }
+
+/* ── แถบ KPI ของ ADMIN บนหน้าแรก (components/KpiStrip.js) ─────────────────
+   สี: แดง = NG / Cpk < 1 · เหลือง = OCS / ต่ำกว่าเกณฑ์ · เขียว = ผ่าน (แกนสีของระบบ) · token เดิม รองรับโหมดมืด */
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: .5rem; padding: 1rem 1.25rem; margin-bottom: 1.5rem; }
+.kpi__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.kpi__title { font-size: 1.15rem; margin: 0; color: var(--blue-text); }
+.kpi__title small { font-size: .75rem; color: var(--muted); font-weight: 400; margin-left: .35rem; }
+.kpi__filters { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.kpi__division { min-width: 10rem; }
+.kpi-group { margin-top: .75rem; }
+.kpi-group__title { font-size: .95rem; font-weight: 600; margin: 0 0 .5rem; }
+.kpi-group__note { font-weight: 400; color: var(--muted); margin-left: .5rem; font-size: .8rem; }
+.kpi-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .6rem; }
+.kpi-card { border: 1px solid var(--line); border-left: 4px solid var(--blue); border-radius: .4rem; padding: .55rem .75rem; background: var(--paper); }
+.kpi-card__label { font-size: .8rem; color: var(--muted); }
+.kpi-card__value { font-size: 1.5rem; font-weight: 600; line-height: 1.25; }
+.kpi-card__sub { font-size: .75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-card--red { border-left-color: var(--red); background: var(--red-tint); }
+.kpi-card--red .kpi-card__value { color: var(--red); }
+.kpi-card--amber { border-left-color: var(--amber-line); background: var(--amber-tint); }
+.kpi-card--amber .kpi-card__value { color: var(--amber-text); }
+.kpi-card--green { border-left-color: var(--green); }
+.kpi__more { margin-top: .5rem; }
+.kpi__more .btn-link { padding-left: 0; }
+.kpi-detail { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1rem; margin-top: .25rem; }
+.kpi-detail__block h4 { font-size: .9rem; font-weight: 600; margin-bottom: .35rem; }
+.kpi-subhead th { border-top: 2px solid var(--line); }
+.kpi-tone--poor { color: var(--red); font-weight: 600; }
+.kpi-tone--below { color: var(--amber-text); font-weight: 600; }
