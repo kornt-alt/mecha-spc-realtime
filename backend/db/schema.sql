@@ -526,7 +526,7 @@ CREATE TABLE IF NOT EXISTS check_job_events (
   id             BIGINT AUTO_INCREMENT PRIMARY KEY,
   job_id         INT NOT NULL,
   round_no       INT NOT NULL,
-  action         ENUM('open','pd_start_check','pd_submit','qc_accept','qc_start_check','qc_pass','qc_reject','pd_pass','pd_reject','cancel') NOT NULL,
+  action         ENUM('open','pd_ack_return','pd_start_check','pd_submit','qc_accept','qc_start_check','qc_pass','qc_reject','pd_pass','pd_reject','cancel') NOT NULL,
   user_id        INT NOT NULL,
   user_name      VARCHAR(100) NOT NULL,
   note           VARCHAR(255) NULL,
@@ -584,7 +584,8 @@ ALTER TABLE check_categories ADD COLUMN IF NOT EXISTS description VARCHAR(200) N
 ALTER TABLE check_categories ADD COLUMN IF NOT EXISTS flow ENUM('pd_qc','pd','qc') NOT NULL DEFAULT 'pd_qc';
 -- flow pd: PD ตัดสินผลเอง → event pd_pass / pd_reject (MODIFY รันซ้ำได้ ค่าเดิมยังอยู่ครบ)
 -- pd_start_check / qc_start_check (2026-11-19) = จบ Set up & Adjust / QC เริ่มเช็ค — ขั้นย่อยเป็น event ไม่ใช่ status
-ALTER TABLE check_job_events MODIFY action ENUM('open','pd_start_check','pd_submit','qc_accept','qc_start_check','qc_pass','qc_reject','pd_pass','pd_reject','cancel') NOT NULL;
+-- pd_ack_return (2026-12-10) = PD กดรับงานที่ QC ตีกลับ → เริ่ม Adjust รอบใหม่ (ช่วงก่อนหน้า = รอ PD รับงาน ไม่ใช่เวลาปรับตั้งของ PD)
+ALTER TABLE check_job_events MODIFY action ENUM('open','pd_ack_return','pd_start_check','pd_submit','qc_accept','qc_start_check','qc_pass','qc_reject','pd_pass','pd_reject','cancel') NOT NULL;
 
 -- ── อิงเครื่องจักร / item / เครื่อง↔item จากระบบ Drawing Digital (2026-11 · services/drawingSync.js) ─────
 -- synced_at NULL = ไม่ได้มาจาก Drawing (ตั้งมือ / Mecha 2) · allow_all_items 1 = เครื่องนี้รันได้ทุก item (ค่าเริ่ม = พฤติกรรมเดิม)

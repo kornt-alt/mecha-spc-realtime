@@ -9,10 +9,10 @@
 // ⚠️ ไม่ตัดสินอะไรเอง — สีแดงตอนพิมพ์คือ judgeLocal (advisory) ผลจริงมาจาก server
 // ⚠️ ตารางกรอกสลับได้ 2 แบบ (Korn สั่ง 2026-11): แนวตั้ง = จุดตรวจเป็นแถว ชิ้นเป็นคอลัมน์ ตามชีต SET UP (ค่าเริ่ม) ·
 //    แนวนอน = จุดตรวจเป็นคอลัมน์ ชิ้นเป็นแถว แบบใบตรวจตามรอบ (GridHead ตัวเดียวกัน) · จำใน localStorage spc.setupLayout
-// ⚠️ ?job= คือที่อยู่ของงานที่เปิดดู (useUrlParam) — QC กดจาก toast/คิวแล้วรีเฟรชได้ไม่หลุด
+// ⚠️ ?job= คือที่อยู่ของงานที่เปิดดู (useUrlParam) — QC กดจาก modal งานรอทำ/คิวแล้วรีเฟรชได้ไม่หลุด
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Badge, Button, Card, Col, Collapse, Container, Form, Row, Spinner, Table, Toast, ToastContainer,
+  Badge, Button, Card, Col, Collapse, Container, Form, Row, Spinner, Table,
 } from 'react-bootstrap';
 import { apiCall } from '../utils/api';
 import { hasRole } from '../utils/auth';
@@ -34,29 +34,17 @@ import { cleanDecimal, specAllowsMinus } from '../utils/numericInput';
 import { itemsForMachine, machinesForItem } from '../utils/machineItems';
 import { useDataTable, FilterBar } from './table/useDataTable';
 import Pager, { usePager } from './table/Pager';
+import { awaitingReturnAck, dwgOf, statusInfo } from '../utils/jobPriority';
+import useNow from '../utils/useNow';
 
 // ── สถานะ ─────────────────────────────────────────────────────────────────
 // สี: แดง = ไม่ผ่าน (ของเสีย) · เขียว = ผ่าน · น้ำเงิน = งานที่เดินอยู่ · ไม่ใช้เหลือง (แกนเหลืองคือ control limit)
-export const statusInfo = (job) => {
-  switch (job.status) {
-    // ขั้นย่อย (stage_started_at = เวลากดเริ่มเช็คของรอบนี้ · ไม่มี = ยังปรับตั้ง / ยังไม่เริ่มเช็ค)
-    case 'pd_checking': {
-      const sub = job.stage_started_at ? 'PD กำลังเช็คงาน' : 'PD กำลัง Set up & Adjust';
-      return Number(job.round_no) > 1
-        ? { label: `ตีกลับ รอบ ${job.round_no} — ${sub}`, bg: 'danger' }
-        : { label: sub, bg: 'secondary' };
-    }
-    case 'waiting_qc': return { label: 'รอ QC รับงาน', bg: 'primary' };
-    case 'qc_checking':
-      return job.stage_started_at ? { label: 'QC กำลังเช็ค', bg: 'info' } : { label: 'QC รับงานแล้ว — ยังไม่เริ่มเช็ค', bg: 'info' };
-    case 'passed': return { label: 'ผ่าน', bg: 'success' };
-    case 'cancelled': return { label: 'ยกเลิก', bg: 'dark' };
-    default: return { label: job.status, bg: 'secondary' };
-  }
-};
+// ป้ายสถานะย้ายไป utils/jobPriority.js (modal งานรอทำใช้ร่วม) — re-export ไว้ให้ที่อ้างของเดิม
+export { statusInfo };
 
 const ACTION_LABEL = {
   open: 'เปิดงาน',
+  pd_ack_return: 'PD รับงานตีกลับ — เริ่ม Adjust ใหม่',
   pd_start_check: 'PD ปรับตั้งเสร็จ — เริ่มเช็ค',
   pd_submit: 'PD ส่งให้ QC',
   qc_accept: 'QC รับงาน',
@@ -77,14 +65,6 @@ const openerRole = (flow) => (flow === 'qc' ? 'QC' : 'PD');
 // "รอมา 12 นาที" — นับจากเหตุการณ์ล่าสุดของงาน
 const waitedText = (from, now) => fmtDuration(minutesBetween(from, now));
 
-const useNow = (ms = 30000) => {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(t);
-  }, [ms]);
-  return now;
-};
 
 // ── ตารางกรอกค่า (1 ขั้น) ───────────────────────────────────────────────────
 //
@@ -291,7 +271,7 @@ const ResultsTable = ({ checkpoints, inspections, layout }) => {
             {cols.map(({ ins, n }) => (
               <th key={ins.id} colSpan={n} className="text-center">
                 รอบ {ins.round_no ?? '?'} · {ins.stage === 'pd' ? 'Production Check' : 'QC Confirm'}
-                <div className="fw-normal text-muted">{ins.inspector_name} · {fmtDateTime(ins.inspected_at)}</div>
+                <div className="fw-normal th-sub">{ins.inspector_name} · {fmtDateTime(ins.inspected_at)}</div>
               </th>
             ))}
           </tr>
@@ -409,6 +389,29 @@ const JobTimeline = ({ events, flow }) => {
 };
 
 // การ์ดก่อนเริ่มเช็ค — PD: ช่วง Set up & Adjust กำลังเดิน · QC: รับงานแล้วรอเริ่มเช็ค
+// QC ตีกลับ → PD กดรับงานก่อนเริ่ม Adjust รอบใหม่ (เวลาก่อนกดรับ = รอ PD รับงาน ไม่นับเป็นเวลาปรับตั้ง)
+const ReturnAckCard = ({ reject, busy, onAck }) => {
+  const now = useNow(15000);
+  return (
+    <Card className="mb-3 job-start job-start--return">
+      <Card.Body className="d-flex flex-wrap align-items-center gap-3">
+        <div className="flex-grow-1">
+          <div className="fw-semibold" style={{ color: 'var(--red)' }}>QC ตีกลับ — รอ PD รับงาน</div>
+          <div className="small text-muted">
+            {reject?.user_name ?? 'QC'} ตีกลับเมื่อ {fmtDateTime(reject?.at)} · รอมา <span className="num">{waitedText(reject?.at, now)}</span>
+            {reject?.note ? ` · เหตุผล: ${reject.note}` : ''}
+          </div>
+          <div className="small text-muted">กดรับเมื่อเห็นงานแล้ว — เวลา Set up & Adjust รอบใหม่เริ่มนับตอนกดรับ</div>
+        </div>
+        <Button size="lg" variant="danger" disabled={busy} onClick={onAck}>
+          {busy && <Spinner size="sm" animation="border" className="me-1" />}
+          รับงานตีกลับ — เริ่ม Adjust
+        </Button>
+      </Card.Body>
+    </Card>
+  );
+};
+
 const StartCheckCard = ({ stage, since, busy, onStart }) => {
   const now = useNow(15000);
   return (
@@ -477,7 +480,10 @@ const JobDetail = ({ jobId, session, onBack, showAlert, showPrompt }) => {
   const started = Boolean(job.stage_started_at);
   // จุดเริ่มของช่วงที่รออยู่: PD = เปิดงาน/ตีกลับล่าสุด · QC = รับงานล่าสุด (flow qc รอบใหม่ = ตีกลับล่าสุด)
   const waitSince = [...events].reverse()
-    .find((e) => (stage === 'pd' ? ['open', 'qc_reject', 'pd_reject'] : ['qc_accept', 'qc_reject']).includes(e.action))?.at;
+    .find((e) => (stage === 'pd' ? ['open', 'qc_reject', 'pd_reject', 'pd_ack_return'] : ['qc_accept', 'qc_reject']).includes(e.action))?.at;
+  // QC ตีกลับแล้ว PD ยังไม่กดรับ → โชว์การ์ดรับงานแทนการ์ดเริ่มเช็ค (server กั้นซ้ำที่ start-check)
+  const needAck = stage === 'pd' && awaitingReturnAck(job);
+  const lastReject = [...events].reverse().find((e) => e.action === 'qc_reject');
   const stageCps = stage ? checkpoints[stage] : [];
   const doneCount = stageCps.filter((cp) => isComplete(cp, values)).length;
   const allDone = stageCps.length > 0 && doneCount === stageCps.length;
@@ -508,6 +514,7 @@ const JobDetail = ({ jobId, session, onBack, showAlert, showPrompt }) => {
 
   const accept = () => run(() => apiCall(`/check-jobs/${job.id}/accept`, { method: 'POST' }), null);
   const startCheck = () => run(() => apiCall(`/check-jobs/${job.id}/start-check`, { method: 'POST' }), null);
+  const ackReturn = () => run(() => apiCall(`/check-jobs/${job.id}/ack-return`, { method: 'POST' }), null);
 
   const pass = () => run(() => apiCall(`/check-jobs/${job.id}/decide`, {
     method: 'POST', body: { result: 'pass', results: buildResults(stageCps, values) },
@@ -567,7 +574,8 @@ const JobDetail = ({ jobId, session, onBack, showAlert, showPrompt }) => {
         </Card.Body>
       </Card>
 
-      {stage && !started && <StartCheckCard stage={stage} since={waitSince} busy={busy} onStart={startCheck} />}
+      {needAck && <ReturnAckCard reject={lastReject} busy={busy} onAck={ackReturn} />}
+      {stage && !started && !needAck && <StartCheckCard stage={stage} since={waitSince} busy={busy} onStart={startCheck} />}
 
       {/* ── ขั้นที่ต้องทำตอนนี้ ── */}
       {stage && started && (
@@ -771,6 +779,7 @@ const QUEUE_COLS = {
   id: { get: (r) => Number(r.id), text: (r) => `#${r.id}` },
   mo: { get: (r) => r.mo_no ?? '' },
   item: { get: (r) => r.item_no ?? '' },
+  dwg: { get: (r) => dwgOf(r) },
   mc: { get: (r) => r.machine_code ?? '' },
   shift: { get: (r) => r.shift ?? '' },
   round: { get: (r) => Number(r.round_no) },
@@ -825,14 +834,14 @@ const Queue = ({ categoryId, tab, onTab, onOpen, counts }) => {
         <Table hover size="sm" className="mb-0 align-middle text-nowrap queue-table">
           <thead>
             <tr>
-              {dt.th('id', 'งาน', { className: 'mc-sticky-start' })}{dt.th('mo', 'WOS')}{dt.th('item', 'Item')}
+              {dt.th('id', 'งาน', { className: 'mc-sticky-start' })}{dt.th('mo', 'WOS')}{dt.th('item', 'Item')}{dt.th('dwg', 'Dwg No.')}
               {dt.th('mc', 'เครื่อง')}{dt.th('shift', 'กะ')}{dt.th('round', 'รอบ')}{dt.th('status', 'สถานะ')}
               {dt.th('last', 'ล่าสุด')}<th>รอมา</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
-              <tr><td colSpan={9} className="text-center text-muted py-4">ไม่มีงานในช่องนี้</td></tr>
+              <tr><td colSpan={10} className="text-center text-muted py-4">ไม่มีงานในช่องนี้</td></tr>
             )}
             {pg.rows.map((r) => {
               const st = statusInfo(r);
@@ -842,6 +851,7 @@ const Queue = ({ categoryId, tab, onTab, onOpen, counts }) => {
                   <td className="mc-sticky-start">#{r.id}</td>
                   <td><b>{r.mo_no}</b></td>
                   <td>{r.item_no}</td>
+                  <td>{dwgOf(r) || '—'}</td>
                   <td>{r.machine_code}</td>
                   <td>{r.shift}</td>
                   <td>{r.round_no}</td>
@@ -867,12 +877,10 @@ const SetupJobs = () => {
   const [lookups, setLookups] = useState({});
   const [models, setModels] = useState([]);
   const [counts, setCounts] = useState(null);
-  const [toast, setToast] = useState(null);
   const [jobParam, setJobParam] = useUrlParam('job');
   const [catParam, setCatParam] = useUrlParam('cat');
   const [tabParam, setTabParam] = useUrlParam('tab');
 
-  const isPD = hasRole(session, 'PD');
   const isQC = hasRole(session, 'QC');
 
   useEffect(() => {
@@ -890,14 +898,8 @@ const SetupJobs = () => {
   }, []);
   useEffect(() => { loadCounts(); }, [loadCounts]);
 
-  // toast เฉพาะเหตุการณ์ที่ "ต้องทำอะไร" ของ role นี้ — QC: มีงานเข้าคิว · PD: QC ตีกลับ / ผ่าน
-  useEffect(() => on('check_job_updated', (e) => {
-    loadCounts();
-    if (isQC && e.action === 'pd_submit') setToast({ id: e.id, text: `WOS ${e.moNo} ส่งมาให้ QC ตรวจ`, bg: 'primary' });
-    else if (isPD && e.action === 'qc_reject') setToast({ id: e.id, text: `WOS ${e.moNo} QC ไม่ผ่าน — ตีกลับ PD`, bg: 'danger' });
-    else if (isQC && e.action === 'open' && e.status === 'qc_checking') setToast({ id: e.id, text: `WOS ${e.moNo} เปิดงานใหม่ (QC ตรวจ)`, bg: 'primary' });
-    else if (isPD && e.action === 'qc_pass') setToast({ id: e.id, text: `WOS ${e.moNo} QC ยืนยันผ่าน`, bg: 'success' });
-  }), [isPD, isQC, loadCounts]);
+  // แจ้งเตือนงานใหม่ = modal งานรอทำกลางจอ (components/TaskModal.js · mount ที่ SiteHeader ทุกหน้า) — ที่นี่แค่โหลดตัวนับของแท็บคิว
+  useEffect(() => on('check_job_updated', loadCounts), [loadCounts]);
 
   // แท็บคิวตั้งต้นตาม role — QC เห็นงานที่รอรับก่อน · PD เห็นงานของตัวเอง/ที่ถูกตีกลับ
   // flow qc ไม่มีขั้นรอรับ — งานเปิดแล้วอยู่ "QC กำลังตรวจ" ทันที · flow pd ไม่มี QC เลย
@@ -934,16 +936,6 @@ const SetupJobs = () => {
         </>
       )}
 
-      <ToastContainer position="top-end" className="p-3" style={{ zIndex: 1080 }}>
-        {toast && (
-          <Toast bg={toast.bg} onClose={() => setToast(null)} delay={8000} autohide animation={false}>
-            <Toast.Body className="text-white d-flex align-items-center gap-2">
-              <span>{toast.text}</span>
-              <Button size="sm" variant="light" onClick={() => { setJobParam(String(toast.id)); setToast(null); }}>เปิดงาน</Button>
-            </Toast.Body>
-          </Toast>
-        )}
-      </ToastContainer>
 
       <AppDialog dialog={dialog} onHide={closeDialog} />
     </Container>

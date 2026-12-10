@@ -104,6 +104,20 @@ const startedAt = async (job, stage, db = { query }) => {
   );
   return row?.at ?? null;
 };
+
+// รับงานตีกลับ (2026-12-10 Korn สั่ง) — QC ตีกลับแล้ว PD ต้องกด "รับงานตีกลับ" ก่อนเริ่ม Adjust รอบใหม่
+//   ไม่งั้นเวลาตั้งแต่ QC กดตีกลับจน PD เห็นงาน ถูกนับเป็นเวลาปรับตั้งของ PD
+// ต้องรับเมื่อ: pd_checking · flow pd_qc · รอบ > 1 · ยังไม่รับ และยังไม่เริ่มเช็คในรอบนี้
+//   (งานที่ตีกลับก่อนมีขั้นนี้แล้วกดเริ่มเช็คไปแล้ว = ไม่ต้องรับย้อนหลัง · flow pd ตีกลับตัวเอง = ไม่ต้องรับ)
+const needsReturnAck = async (job, flow, db = { query }) => {
+  if (job.status !== 'pd_checking' || flow !== 'pd_qc' || Number(job.round_no) <= 1) return false;
+  const [[row]] = await db.query(
+    `SELECT SUM(action = 'pd_ack_return') AS acked, SUM(action = 'pd_start_check') AS started
+       FROM check_job_events WHERE job_id = ? AND round_no = ?`,
+    [job.id, job.round_no]
+  );
+  return !Number(row?.acked) && !Number(row?.started);
+};
 const assertStarted = async (job, stage) => {
   if (!(await startedAt(job, stage))) {
     throw new AppError(stage === 'pd' ? 'ยังไม่ได้กด "ปรับตั้งเสร็จ — เริ่มเช็คงาน"' : 'ยังไม่ได้กด "เริ่มเช็คงาน"', 409);
@@ -138,6 +152,7 @@ const notify = (req, job, action) => req.app.get('io')?.emit('check_job_updated'
   roundNo: job.round_no,
   moNo: job.mo_no,
   action,
+  userId: req.user?.id ?? null, // modal งานรอทำไม่เด้งให้คนที่กดเอง (ADMIN เป็นทั้ง PD และ QC)
 });
 
 const emitInspectionSaved = (req, job, inspectionId, linesByCheckpoint, overall) =>
@@ -167,7 +182,15 @@ const SELECT_JOBS = `
          (SELECT MAX(e.at) FROM check_job_events e
            WHERE e.job_id = j.id AND e.round_no = j.round_no
              AND e.action = CASE j.status WHEN 'pd_checking' THEN 'pd_start_check'
-                                          WHEN 'qc_checking' THEN 'qc_start_check' END) AS stage_started_at
+                                          WHEN 'qc_checking' THEN 'qc_start_check' END) AS stage_started_at,
+         -- PD รับงานตีกลับของรอบนี้ (NULL + รอบ > 1 + ยังไม่เริ่มเช็ค = รอ PD รับงาน)
+         (SELECT MAX(e.at) FROM check_job_events e
+           WHERE e.job_id = j.id AND e.round_no = j.round_no AND e.action = 'pd_ack_return') AS return_acked_at,
+         -- QC เจ้าของงาน = คนที่รับงานล่าสุด (ทุกรอบ — กฎเดียวกับ /decide · flow qc รอบใหม่ไม่มี qc_accept ซ้ำ)
+         -- modal งานรอทำของ QC กรองด้วยค่านี้
+         (SELECT e.user_id FROM check_job_events e
+           WHERE e.job_id = j.id AND e.action = 'qc_accept'
+           ORDER BY e.id DESC LIMIT 1) AS qc_user_id
     FROM check_jobs j
     JOIN check_categories cat ON cat.id = j.category_id
     JOIN models m             ON m.id  = j.model_id
@@ -411,6 +434,27 @@ router.post('/:id/accept', requireQC, wrap(async (req, res) => {
 
 // ปรับตั้งเสร็จ / QC เริ่มเช็ค — ขั้นอ่านจากสถานะงาน (pd_checking → PD · qc_checking → QC คนที่รับงานล่าสุด)
 // ⚠️ ล็อกแถวงาน (FOR UPDATE) แล้วเช็คซ้ำในนั้น — กดพร้อมกันสองเครื่องต้องได้ start เดียวต่อรอบ
+// PD รับงานที่ QC ตีกลับ — จุดเริ่มของ Set up & Adjust รอบใหม่ (event pd_ack_return ของรอบปัจจุบัน)
+router.post('/:id/ack-return', wrap(async (req, res) => {
+  if (!isIntLike(req.params.id)) throw new AppError('id ไม่ถูกต้อง', 400);
+  const job = await loadJob(req.params.id);
+  const flow = await flowOf(job.category_id);
+  if (!userHasRole(req.user, 'PD')) throw new AppError('บัญชีนี้ไม่มีสิทธิ์ (ต้องเป็น PD)', 403);
+
+  await withTransaction(async (conn) => {
+    const [[locked]] = await conn.query('SELECT status, round_no FROM check_jobs WHERE id = ? FOR UPDATE', [job.id]);
+    if (!locked || locked.status !== job.status || Number(locked.round_no) !== Number(job.round_no)) {
+      throw new AppError('งานนี้ถูกเปลี่ยนสถานะไปแล้ว — กดรีเฟรชเพื่อดูสถานะล่าสุด', 409);
+    }
+    if (!(await needsReturnAck(job, flow, conn))) throw new AppError('งานนี้ไม่ได้รอรับงานตีกลับ (อาจมีคนรับไปแล้ว)', 409);
+    await conn.execute('UPDATE check_jobs SET updated_at = NOW() WHERE id = ?', [job.id]);
+    await addEvent(conn, job, job.round_no, 'pd_ack_return', req.user);
+  });
+
+  notify(req, job, 'pd_ack_return');
+  res.json({ success: true });
+}));
+
 router.post('/:id/start-check', wrap(async (req, res) => {
   if (!isIntLike(req.params.id)) throw new AppError('id ไม่ถูกต้อง', 400);
   const job = await loadJob(req.params.id);
@@ -438,6 +482,9 @@ router.post('/:id/start-check', wrap(async (req, res) => {
       throw new AppError('งานนี้ถูกเปลี่ยนสถานะไปแล้ว — กดรีเฟรชเพื่อดูสถานะล่าสุด', 409);
     }
     if (await startedAt(job, stage, conn)) throw new AppError('รอบนี้กดเริ่มเช็คไปแล้ว', 409);
+    if (stage === 'pd' && await needsReturnAck(job, flow, conn)) {
+      throw new AppError('งานนี้ QC ตีกลับ — กด "รับงานตีกลับ" ก่อนเริ่ม Adjust', 409);
+    }
     await conn.execute('UPDATE check_jobs SET updated_at = NOW() WHERE id = ?', [job.id]);
     await addEvent(conn, job, job.round_no, action, req.user);
   });

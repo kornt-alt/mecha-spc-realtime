@@ -13,13 +13,12 @@ import { Navbar, Nav, Container, NavDropdown } from 'react-bootstrap';
 import BrandLogo from './BrandLogo';
 import ThemeToggle from './ThemeToggle';
 import Icon from './Icon';
-import { apiCall } from '../../utils/api';
 import { hasRole, logout, rolesOf } from '../../utils/auth';
 import useSession from '../../utils/useSession';
-import { on } from '../../utils/socket';
 import { readStation } from '../../utils/station';
 import { modelHref } from '../../utils/useModelParam';
 import useMenuAccess, { MENU, MASTER_KEYS } from '../../utils/useMenuAccess';
+import TaskModal from '../TaskModal';
 
 // ⚠️ เกณฑ์ย่อ/คลายต่างกัน (hysteresis) — แถบบนพับแล้วหน้าเตี้ยลง ถ้าใช้เกณฑ์เดียว scroll ที่ขยับตามจะสลับไปมาจนกระพริบ
 const COMPACT_AT = 80;
@@ -44,23 +43,6 @@ const useCompactOnScroll = () => {
   return compact;
 };
 
-// ตัวเลขแดงของงาน Set up — QC: งานที่รอรับ · PD: งานที่ QC ตีกลับ (ตัวนับคำนวณที่ server)
-// ⚠️ ยิงเฉพาะคนที่ login เป็น PD/QC — /check-jobs ต้อง login ยิงตอนไม่ได้ login ได้ 401 เปล่า ๆ · พังเงียบ = ไม่โชว์
-const useSetupCount = (session) => {
-  const isQC = hasRole(session, 'QC');
-  const isPD = hasRole(session, 'PD');
-  const [n, setN] = useState(0);
-  const load = useCallback(() => {
-    if (!isQC && !isPD) { setN(0); return; }
-    apiCall('/check-jobs/counts')
-      .then((c) => setN((isQC ? c.total.waiting_qc : 0) + (isPD ? c.total.pd_returned : 0)))
-      .catch(() => setN(0));
-  }, [isQC, isPD]);
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => on('check_job_updated', load), [load]);
-  return n;
-};
-
 const Count = ({ n, title }) => (n > 0 ? <span className="mc-topbar__badge mc-nav__badge" title={title}>{n}</span> : null);
 
 const MenuItem = ({ to, title, desc, active, badge }) => (
@@ -77,7 +59,12 @@ const SiteHeader = () => {
   const [params] = useSearchParams();
   const compact = useCompactOnScroll();
   const session = useSession();
-  const setupCount = useSetupCount(session);
+  // งานรอทำ — ตัวเลขบนเมนู = จำนวนแถวใน modal (utils/jobPriority.js ที่เดียว)
+  const [setupCount, setSetupCount] = useState(0);
+  const [taskOpen, setTaskOpen] = useState(false);
+  const openTasks = useCallback(() => setTaskOpen(true), []);
+  const closeTasks = useCallback(() => setTaskOpen(false), []);
+  const isWorker = hasRole(session, 'PD', 'QC');
   const modelId = params.get('model') || readStation().modelId;
   const user = session?.user;
   const roles = rolesOf(session);
@@ -92,6 +79,9 @@ const SiteHeader = () => {
 
   return (
     <header className={`mc-header${compact ? ' mc-header--compact' : ''}`}>
+      {isWorker && (
+        <TaskModal session={session} show={taskOpen} onShow={openTasks} onHide={closeTasks} onCount={setSetupCount} />
+      )}
       <div className="mc-topbar">
         <Container fluid className="mc-bar-container">
           <ThemeToggle />
@@ -101,6 +91,11 @@ const SiteHeader = () => {
                 <Icon name="user" size={14} /> {user.display_name || user.username}
                 {roles.map((r) => <span key={r} className="mc-topbar__role">{ROLE_LABEL[r] ?? r}</span>)}
               </span>
+              {isWorker && (
+                <button type="button" onClick={openTasks} title="งาน Set up / Last Piece ที่รอคุณ">
+                  <Icon name="clipboard" size={14} /> งานรอ{setupCount > 0 && <span className="mc-topbar__badge">{setupCount}</span>}
+                </button>
+              )}
               <button type="button" onClick={logout}><Icon name="logout" size={14} /> ออกจากระบบ</button>
             </>
           )}
@@ -122,6 +117,7 @@ const SiteHeader = () => {
               <Nav className="ms-auto mc-nav">
                 <NavDropdown
                   id="mc-nav-inspect"
+                  align="end"
                   className={inspectActive ? 'mc-active' : ''}
                   title={<>ตรวจ{setupBadge}</>}
                 >
@@ -134,7 +130,7 @@ const SiteHeader = () => {
                   )}
                 </NavDropdown>
                 {see([MENU.dashboard, MENU.sc, MENU.report]) && (
-                  <NavDropdown id="mc-nav-analyse" title="วิเคราะห์" className={analyseActive ? 'mc-active' : ''}>
+                  <NavDropdown id="mc-nav-analyse" align="end" title="วิเคราะห์" className={analyseActive ? 'mc-active' : ''}>
                     {see(MENU.dashboard) && <MenuItem to={modelHref('/dashboard', modelId)} title="Dashboard" desc="สถานะทุกจุดตรวจของ item" active={pathname === '/dashboard'} />}
                     {see(MENU.sc) && <MenuItem to={modelHref('/sc', modelId)} title="SC Chart" desc="ฟอร์ม SC ราย 1 จุด × เดือน + Event Log" active={pathname === '/sc'} />}
                     {see(MENU.report) && <MenuItem to={modelHref('/report', modelId)} title="รายงาน" desc="สรุป Cp/Cpk · ตาราง Input · Excel" active={pathname === '/report'} />}

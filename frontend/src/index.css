@@ -1917,3 +1917,13 @@ tr.cp-row--drop-after > td { box-shadow: inset 0 -2px 0 var(--blue); }
   .job-tl__seg--running .job-tl__dot { animation: job-tl-pulse 1.6s ease-in-out infinite; }
 }
 @keyframes job-tl-pulse { 50% { box-shadow: 0 0 0 0.3rem rgba(var(--blue-rgb, 27, 79, 160), 0.2); } }
+
+/* ── modal งานรอทำ (components/TaskModal.js) ── */
+.form-note--success { border-left-color: var(--green); background: var(--green-tint); color: var(--green); }
+.task-modal__table tbody tr[role="button"] { cursor: pointer; }
+.task-modal__group th { background: var(--head-bg); color: var(--blue-text); }
+.task-modal__table tr.task-modal__row--new > td { background: var(--blue-tint); }
+
+/* บรรทัดรองในหัวตารางพื้นเข้ม (ชื่อผู้ตรวจ · เวลา ใต้ "รอบ N · QC Confirm" ของ /setup)
+   — text-muted เป็นเทาบนพื้นน้ำเงินแล้วอ่านไม่ออก · ใช้สีตัวหนังสือของหัวตาราง ลดความเข้มนิดเดียว */
+th .th-sub { color: inherit; opacity: 0.85; font-size: 0.85em; }
